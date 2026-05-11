@@ -28,16 +28,35 @@ func TestAnalyzer_Clean(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), n1detect.Analyzer, "clean")
 }
 
-func TestWithPatterns_Extends(t *testing.T) {
-	custom := n1detect.Pattern{
+// TestAnalyzer_DefaultDoesNotFlagBegin verifies that db.Begin is NOT flagged
+// by the default analyzer (it is not in builtinPatterns).
+func TestAnalyzer_DefaultDoesNotFlagBegin(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), n1detect.Analyzer, "custom")
+}
+
+// TestWithPatterns_DetectsAddedMethod verifies that a method absent from
+// builtinPatterns is detected after being registered via WithPatterns.
+func TestWithPatterns_DetectsAddedMethod(t *testing.T) {
+	extended := n1detect.WithPatterns(n1detect.Pattern{
 		PkgPath:  "database/sql",
 		TypeName: "DB",
-		Methods:  []string{"QueryRow"},
+		Methods:  []string{"Begin"},
+	})
+	analysistest.Run(t, analysistest.TestData(), extended, "withbegin")
+}
+
+// TestBuiltinPatterns_DeepCopy verifies that BuiltinPatterns returns an
+// independent copy: mutating it must not affect future calls.
+func TestBuiltinPatterns_DeepCopy(t *testing.T) {
+	ps := n1detect.BuiltinPatterns()
+	if len(ps) == 0 {
+		t.Fatal("BuiltinPatterns returned empty slice")
 	}
-	a := n1detect.WithPatterns(custom)
-	if a.Name != "n1detect" {
-		t.Fatalf("expected name n1detect, got %s", a.Name)
+	original := ps[0].Methods[0]
+	ps[0].Methods[0] = "MUTATED"
+
+	ps2 := n1detect.BuiltinPatterns()
+	if ps2[0].Methods[0] != original {
+		t.Fatalf("BuiltinPatterns not a deep copy: want %q, got %q", original, ps2[0].Methods[0])
 	}
-	// Run against sqldirect to verify the merged analyzer still detects patterns.
-	analysistest.Run(t, analysistest.TestData(), a, "sqldirect")
 }

@@ -2,7 +2,6 @@ package clean
 
 import "database/sql"
 
-// DB calls outside loops — not flagged
 func batchQuery(db *sql.DB, ids []int) {
 	db.Query("SELECT * FROM t WHERE id IN (?)", ids)
 }
@@ -11,8 +10,7 @@ func singleQuery(db *sql.DB, id int) {
 	db.QueryRow("SELECT * FROM t WHERE id = ?", id)
 }
 
-// Named interface in loop: TypeOf returns *types.Named for clean.Querier,
-// but pkgPath is "clean" (not "database/sql"), so no pattern match.
+// Named interface — pkgPath is "clean", not in pattern set.
 type Querier interface {
 	Query(string, ...interface{}) (*sql.Rows, error)
 }
@@ -23,8 +21,7 @@ func namedInterfaceInLoop(q Querier, ids []int) {
 	}
 }
 
-// Anonymous interface in loop: TypeOf returns *types.Interface (not *types.Named),
-// exercising the named, ok = false branch in matchDBCall.
+// Anonymous interface — TypeOf returns *types.Interface, not *types.Named.
 func anonInterfaceInLoop(ids []int) {
 	var q interface {
 		Query(int) error
@@ -34,17 +31,30 @@ func anonInterfaceInLoop(ids []int) {
 	}
 }
 
-// Plain function call (not method): exercises sel, ok = false branch in matchDBCall.
+// Plain function call — no selector expression.
 func plainFuncInLoop(fn func(int), ids []int) {
 	for _, id := range ids {
 		fn(id)
 	}
 }
 
-// Predeclared type (error) in loop: TypeOf returns *types.Named with Pkg() == nil,
-// exercising the pkg == nil branch.
+// Predeclared type: TypeOf returns *types.Named with Pkg() == nil.
 func errorMethodInLoop(errs []error) {
 	for _, err := range errs {
 		_ = err.Error()
+	}
+}
+
+// sql.Stmt: pkgPath "database/sql" is in set but TypeName "Stmt" is not.
+func stmtInLoop(stmt *sql.Stmt, ids []int) {
+	for range ids {
+		stmt.Query()
+	}
+}
+
+// sql.DB.Begin: TypeName "DB" is in set but "Begin" is not in its method set.
+func beginInLoop(db *sql.DB, ids []int) {
+	for range ids {
+		db.Begin()
 	}
 }

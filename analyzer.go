@@ -14,16 +14,31 @@ import (
 var Analyzer = newAnalyzer(builtinPatterns)
 
 // WithPatterns returns a new analyzer that uses the built-in patterns plus
-// any extra patterns provided by the caller.
+// any extra patterns provided by the caller. Methods from duplicate
+// PkgPath+TypeName entries are merged.
 func WithPatterns(extra ...Pattern) *analysis.Analyzer {
-	all := make([]Pattern, len(builtinPatterns)+len(extra))
-	copy(all, builtinPatterns)
-	copy(all[len(builtinPatterns):], extra)
-	return newAnalyzer(all)
+	merged := make([]Pattern, len(builtinPatterns)+len(extra))
+	copy(merged, builtinPatterns)
+	copy(merged[len(builtinPatterns):], extra)
+	return newAnalyzer(merged)
+}
+
+// BuiltinPatterns returns a deep copy of the default pattern set used by
+// [Analyzer]. Modifying the returned slice does not affect [Analyzer].
+func BuiltinPatterns() []Pattern {
+	out := make([]Pattern, len(builtinPatterns))
+	for i, p := range builtinPatterns {
+		out[i] = Pattern{
+			PkgPath:  p.PkgPath,
+			TypeName: p.TypeName,
+			Methods:  append([]string(nil), p.Methods...),
+		}
+	}
+	return out
 }
 
 func newAnalyzer(ps []Pattern) *analysis.Analyzer {
-	r := &runner{patterns: ps}
+	r := &runner{set: buildPatternSet(ps)}
 	return &analysis.Analyzer{
 		Name:     "n1detect",
 		Doc:      "Detects N+1 database query patterns: database calls inside loops",
@@ -32,8 +47,31 @@ func newAnalyzer(ps []Pattern) *analysis.Analyzer {
 	}
 }
 
+// patternSet is an O(1) lookup index: pkgPath → typeName → methodName.
+type patternSet map[string]map[string]map[string]struct{}
+
+func buildPatternSet(patterns []Pattern) patternSet {
+	ps := make(patternSet, len(patterns))
+	for _, p := range patterns {
+		types := ps[p.PkgPath]
+		if types == nil {
+			types = make(map[string]map[string]struct{})
+			ps[p.PkgPath] = types
+		}
+		methods := types[p.TypeName]
+		if methods == nil {
+			methods = make(map[string]struct{}, len(p.Methods))
+			types[p.TypeName] = methods
+		}
+		for _, m := range p.Methods {
+			methods[m] = struct{}{}
+		}
+	}
+	return ps
+}
+
 type runner struct {
-	patterns []Pattern
+	set patternSet
 }
 
 func (r *runner) run(pass *analysis.Pass) (interface{}, error) {
@@ -95,21 +133,20 @@ func (r *runner) matchDBCall(pass *analysis.Pass, call *ast.CallExpr) (string, b
 		return "", false
 	}
 
-	pkgPath := pkg.Path()
-	typeName := named.Obj().Name()
-	methodName := sel.Sel.Name
-
-	for _, p := range r.patterns {
-		if p.PkgPath != pkgPath || p.TypeName != typeName {
-			continue
-		}
-		for _, m := range p.Methods {
-			if m == methodName {
-				return typeName + "." + methodName, true
-			}
-		}
+	typeMap, ok := r.set[pkg.Path()]
+	if !ok {
+		return "", false
 	}
 
+	methodSet, ok := typeMap[named.Obj().Name()]
+	if !ok {
+		return "", false
+	}
+
+	methodName := sel.Sel.Name
+	if _, ok := methodSet[methodName]; ok {
+		return named.Obj().Name() + "." + methodName, true
+	}
 	return "", false
 }
 
